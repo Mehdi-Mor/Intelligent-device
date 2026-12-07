@@ -7,6 +7,9 @@ const validReading = value => value && typeof value.sitting === "boolean"
   && value.light <= 1023;
 const validHistory = value => Array.isArray(value) && value.every(session =>
   session && typeof session.ended === "string" && nonnegative(session.minutes));
+const validWarnings = value => Array.isArray(value) && value.every(warning =>
+  warning && typeof warning.at === "string" && typeof warning.type === "string"
+  && typeof warning.msg === "string" && [null, 0, 1].includes(warning.reacted));
 const validNormal = value => value && typeof value.learning === "boolean"
   && ["sit_minutes", "bpm", "days"].every(key => nonnegative(value[key]));
 
@@ -17,6 +20,7 @@ export default function useDesk(host) {
   const [connectionError, setConnectionError] = useState("");
   const [history, setHistory] = useState(null);
   const [normal, setNormal] = useState(null);
+  const [warnings, setWarnings] = useState(null);
   const [errors, setErrors] = useState({});
   const [alerts, setAlerts] = useState({});
 
@@ -24,6 +28,7 @@ export default function useDesk(host) {
     let active = true;
     let staleTimer;
     let refreshing = false;
+    let lastFake = 0; // the Pi's fake_desk.py demo is playing
     const alertTimers = new Map();
     const abort = new AbortController();
     const url = "ws://" + host + ":9001";
@@ -64,6 +69,9 @@ export default function useDesk(host) {
       let message;
       try { message = JSON.parse(bytes.toString()); } catch { return; }
       if (topic === "sdg/readings") {
+        // During the demo, show only the fake desk so the numbers don't flicker.
+        if (message?.fake === true) lastFake = Date.now();
+        else if (Date.now() - lastFake < 10000) return;
         if (!validReading(message)) {
           setConnectionError("The Pi sent an invalid sensor message.");
           return;
@@ -120,7 +128,8 @@ export default function useDesk(host) {
       refreshing = true;
       await Promise.all([
         load("history", setHistory, validHistory),
-        load("normal", setNormal, validNormal)
+        load("normal", setNormal, validNormal),
+        load("warnings", setWarnings, validWarnings)
       ]);
       refreshing = false;
     }
@@ -136,5 +145,5 @@ export default function useDesk(host) {
     };
   }, [host]);
 
-  return { data, received, status, connectionError, history, normal, errors, alerts: Object.values(alerts) };
+  return { data, received, status, connectionError, history, normal, warnings, errors, alerts: Object.values(alerts) };
 }

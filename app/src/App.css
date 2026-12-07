@@ -12,3 +12,11 @@ header{min-height:78px;display:flex;align-items:center;justify-content:space-bet
 .session-list summary:focus-visible { outline: 2px solid var(--lime); }
 .session-list details[open] summary { color: var(--lime); }
 .session-list details dd { font-size: .95rem; text-align: right; }
+
+.panel.wide { grid-column: 1 / -1; }
+.panel.wide td { padding-right: 12px; vertical-align: top; }
+.panel.wide td:last-child { padding-right: 0; white-space: nowrap; }
+.panel.wide td.ignored { color: #ffb29b; }
+.panel.wide td.reacted { color: var(--lime); }
+.learned ul { margin: 4px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+.learned { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }

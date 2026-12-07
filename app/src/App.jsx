@@ -31,7 +31,7 @@ function App() {
 }
 
 function Dashboard({host, controls}) {
-  const { data, received, status, connectionError, history, normal, errors, alerts } = useDesk(host);
+  const { data, received, status, connectionError, history, normal, warnings: warningLog, errors, alerts } = useDesk(host);
   const close = data?.distance > 0 && data.distance < 50;
   const overdue = data?.sitting && data.sit_minutes >= 45;
   const dim = data && data.light < 200;
@@ -51,21 +51,24 @@ function Dashboard({host, controls}) {
       {connectionError && <p className="connection-error" role="status">{connectionError}</p>}
       <section aria-labelledby="readings"><div className="section-title"><h2 id="readings">Desk readings</h2></div><div className="cards">
       <Card type="screen" title="Screen distance" value={data?.distance || "—"} unit="cm" state={!data?.distance ? "No reading" : close ? "Too close" : "In range"} bad={close}/>
-      <Card type="clock" title="Sitting time" value={data ? (data.sitting ? data.sit_minutes : 0) : "—"} unit="min" state={!data ? "No reading" : overdue ? "Break due" : data.sitting ? "Seated" : "Standing"} bad={overdue}/>
+      <Card type="clock" title="Sitting time" value={data ? (data.sitting ? data.sit_minutes : 0) : "—"} unit="min" state={!data ? "No reading" : overdue ? "Break due" : data.sitting ? "Seated" : "Away"} bad={overdue}/>
       <Card type="light" title="Room light" value={data?.light ?? "—"} unit="/ 1023" state={!data ? "No reading" : dim ? "Too dark" : "Light OK"} bad={dim}/>
       <Card type="pulse" title="Heart rate" value={data?.bpm || "—"} unit="bpm" state={data?.bpm ? "Latest check" : "No recent check"}/>
       </div></section>
       <div className="alerts" aria-live="polite">{warnings.map((w,i)=><div className="warning" key={i}><Icon type="alert"/><span>{w}</span></div>)}</div>
       <div className="lower"><section className="panel"><h2>Your normal</h2>
       {normal ? <><p className="sub">{normal.learning ? "Learning your sitting limit · "+normal.days+" of 3 days" : "Limits from the Pi · "+normal.days+" days of sitting data"}</p>
-      <dl>{[["clock","Sitting time",normal.sit_minutes,"min"],["pulse","Heart rate",normal.bpm,"bpm"]].map(([id,title,value,unit])=><div key={id}><dt><Icon type={id}/>{title}</dt><dd>{value} <small>{unit}</small></dd></div>)}</dl></>:
+      <dl>{[["clock","Sitting time",normal.sit_minutes,"min"],["pulse","Heart rate",normal.bpm,"bpm"]].map(([id,title,value,unit])=><div key={id}><dt><Icon type={id}/>{title}</dt><dd>{value} <small>{unit}</small></dd></div>)}</dl>
+      <Learned normal={normal}/></>:
       <p className="sub">{errors.normal ? errors.normal:"Waiting for personal limits…"}</p>}</section>
       <section className="panel"><h2>Session history</h2>
       {history?.length ? <div className="session-list">{history.map((session, index) =>
         <details key={session.id ?? (session.ended + "-" + index)}>
-          <summary>{session.ended} · {session.minutes} min</summary>
-          <dl><div><dt>Session ended</dt><dd>{session.ended}</dd></div>
-            <div><dt>Time seated</dt><dd>{session.minutes} min</dd></div></dl>
+          <summary>{session.ended} · {session.minutes} min{session.reason === "nobody" ? " · auto-away" : ""}</summary>
+          <dl>{session.started && <div><dt>Session started</dt><dd>{session.started}</dd></div>}
+            <div><dt>Session ended</dt><dd>{session.ended}</dd></div>
+            <div><dt>Time seated</dt><dd>{session.minutes} min</dd></div>
+            {session.reason && <div><dt>Ended by</dt><dd>{session.reason === "nobody" ? "Nobody at the desk" : "Button"}</dd></div>}</dl>
           {["distance", "light", "bpm"].some(key => session[key] != null)
             ? <><p className="sub">Last available seated readings</p><dl>
               {[["Screen distance", "distance", "cm"], ["Room light", "light", "/ 1023"], ["Heart rate", "bpm", "bpm"]].map(([title, key, unit]) =>
@@ -73,9 +76,37 @@ function Dashboard({host, controls}) {
               </dl></>
             : <p className="sub">No sensor readings were saved for this session.</p>}
         </details>)}</div>:
-      <p className="sub">{errors.history ? errors.history:history ? "No completed sessions." : "Waiting for session history…"}</p>}</section></div>
+      <p className="sub">{errors.history ? errors.history:history ? "No completed sessions." : "Waiting for session history…"}</p>}</section>
+      <WarningHistory warnings={warningLog} error={errors.warnings}/></div>
     </main></div>;
 }
+// What the Pi learned from the history (sent by history.py version 3)
+function Learned({normal}) {
+  if (normal.learning || normal.average == null) return null;
+  const notes = [
+    "Your average session is " + normal.average + " min, so your limit is that + 15%.",
+    normal.short_ignored > 0 && normal.short_ignored + " short sessions (under 5 min) were ignored, because they were only quick auto-away moments.",
+    normal.stricter && "You ignored " + Math.round(normal.ignore_rate * 100) + "% of your break warnings, so your limit is 10% stricter."
+  ].filter(Boolean);
+  return <div className="learned"><p className="sub">What the Pi learned</p><ul>{notes.map(note => <li key={note}>{note}</li>)}</ul></div>;
+}
+
+const warningNames = { sitting: "Break", heart: "Heart", close: "Too close", dark: "Too dark" };
+function WarningHistory({warnings, error}) {
+  const breaks = warnings?.filter(w => w.type === "sitting" && w.reacted != null) ?? [];
+  const reacted = breaks.filter(w => w.reacted === 1).length;
+  return <section className="panel wide"><h2>Warning history</h2>
+    {warnings?.length ? <>
+      {breaks.length > 0 && <p className="sub">You stood up after {reacted} of the last {breaks.length} break warnings.</p>}
+      <table><thead><tr><th>Time</th><th>Warning</th><th>Message</th><th>Result</th></tr></thead>
+      <tbody>{warnings.map((w, index) => <tr key={w.at + "-" + index}>
+        <td>{w.at}</td><td>{warningNames[w.type] ?? w.type}</td><td>{w.msg}</td>
+        <td className={w.reacted === 0 ? "ignored" : w.reacted === 1 ? "reacted" : ""}>{w.reacted === 1 ? "Stood up" : w.reacted === 0 ? "Ignored" : "—"}</td>
+      </tr>)}</tbody></table></> :
+    <p className="sub">{error ? "Could not load /warnings. This needs history.py version 3 on the Pi (Step 7 of the Pi guide)." : warnings ? "No warnings yet." : "Waiting for warning history…"}</p>}
+  </section>;
+}
+
 const paths={
   screen:"M3 4h18v13H3z M9 21h6m-3-4v4",
   clock:"M12 4a8 8 0 1 0 .01 0 M12 7v5l3 2",
